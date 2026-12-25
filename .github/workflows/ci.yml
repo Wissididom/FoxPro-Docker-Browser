@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, to notice when a Debian update or runtime download breaks the build.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check shell scripts
+        run: |
+          shellcheck --severity=warning install-runtimes.sh tests/smoke.sh \
+            rootfs/usr/lib/cups/backend/foxpdf \
+            rootfs/usr/local/bin/foxpro-{entrypoint,session,save-pdf,dos-print}
+      - name: Check Python syntax
+        run: python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' rootfs/usr/local/bin/foxpro-launcher
+      - name: Check compose file
+        run: docker compose config --quiet
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker compose build
+      - name: Run FoxPro and DOS programs
+        run: KEEP_PDFS="$PWD/pdfs" tests/smoke.sh foxpro-browser
+      - name: Keep the printed PDFs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: printed-pdfs
+          path: pdfs
+          if-no-files-found: ignore
