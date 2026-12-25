@@ -40,7 +40,8 @@ RUN --mount=from=runtimes,target=/runtimes \
 
 COPY rootfs/ /
 # Printer description for the PDF printer, and fonts for DOSBox-X's printer.
-RUN cp /usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd /etc/foxpro/cups/ppd/PDF.ppd \
+RUN mkdir -p /etc/foxpro/cups/ppd \
+ && cp /usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd /etc/foxpro/cups/ppd/PDF.ppd \
  && mkdir /etc/foxpro/printer-fonts && cd /etc/foxpro/printer-fonts \
  && f=/usr/share/fonts/truetype/liberation \
  && ln -s $f/LiberationMono-Regular.ttf courier.ttf \
