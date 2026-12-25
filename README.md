@@ -17,6 +17,10 @@ The right one is chosen from the program file itself.
 2. Run `docker compose up -d --build`. The first build downloads a lot and creates an image of about 2.3 GB.
 3. Open <http://localhost:8080>.
 
+If the build fails with `wineserver: socket: Function not implemented`, you have Docker
+Engine 29.4.2, which [broke 32-bit programs](https://github.com/moby/moby/releases/tag/docker-v29.4.3).
+Update to 29.4.3 or newer.
+
 A single program starts immediately; with several you get a list to choose from.
 Closing the browser tab does **not** close the app, so you can reconnect later.
 
