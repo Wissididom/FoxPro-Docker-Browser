@@ -1,0 +1,23 @@
+services:
+  foxpro:
+    build: .
+    image: foxpro-browser
+    ports:
+      # Only this computer can connect. Read "Security" in the README before
+      # changing this to "8080:8080".
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - ${APP_DIR:-./apps}:/app
+      # Extra drive letters the app expects, e.g. H:
+      # - /srv/foxdata:/drives/h
+    environment:
+      APP: ${APP:-}               # e.g. myapp.exe; empty = pick in the browser
+      APP_ARGS: ${APP_ARGS:-}
+      PASSWORD: ${PASSWORD:-}     # max. 8 characters
+      LANG: ${FOX_LANG:-C.UTF-8}  # e.g. de_DE.UTF-8
+      PUID: ${PUID:-1000}         # owner of the app folder (id -u / id -g)
+      PGID: ${PGID:-1000}
+      RESOLUTION: ${RESOLUTION:-1280x800}
+    shm_size: 256m
+    stop_grace_period: 20s      # time for FoxPro to close its tables
+    restart: unless-stopped

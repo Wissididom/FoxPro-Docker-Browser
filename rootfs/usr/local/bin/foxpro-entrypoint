@@ -1,0 +1,27 @@
+#!/bin/bash
+# Runs as root: applies PUID/PGID and LANG, then drops privileges for good.
+set -euo pipefail
+
+PUID=${PUID:-1000} PGID=${PGID:-1000}
+if [ "$PUID" = 0 ]; then
+  echo "PUID=0 is not supported; use the uid that owns your app folder." >&2
+  exit 1
+fi
+# LC_ALL=C below: the requested LANG may not have been generated yet.
+LC_ALL=C groupmod -o -g "$PGID" fox
+LC_ALL=C usermod -o -u "$PUID" -g "$PGID" fox >/dev/null
+chown "$PUID:$PGID" /wine /home/fox
+
+# FoxPro takes its code page and regional settings from the locale.
+case "$LANG" in
+  C.UTF-8|C.utf8|C|POSIX) ;;
+  *.UTF-8|*.utf8)
+    grep -qix "${LANG%.*}.utf8" <<<"$(LC_ALL=C locale -a)" \
+      || LC_ALL=C localedef -i "${LANG%.*}" -f UTF-8 "$LANG" \
+      || { echo "Unknown LANG '$LANG' (expected e.g. de_DE.UTF-8)" >&2; exit 1; } ;;
+  *) echo "LANG must be a UTF-8 locale, e.g. de_DE.UTF-8" >&2; exit 1 ;;
+esac
+
+export HOME=/home/fox USER=fox
+exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups --no-new-privs \
+  /usr/local/bin/foxpro-session

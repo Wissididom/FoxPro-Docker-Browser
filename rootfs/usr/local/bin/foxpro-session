@@ -1,0 +1,54 @@
+#!/bin/bash
+# Runs unprivileged: X/VNC server, web server, window manager, launcher.
+set -euo pipefail
+
+export DISPLAY=:1
+cd "$HOME"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1   # stale after "docker restart"
+
+auth=(-SecurityTypes None)
+if [ -n "${PASSWORD:-}" ]; then
+  [ "${#PASSWORD}" -le 8 ] \
+    || echo "WARNING: VNC only uses the first 8 characters of PASSWORD." >&2
+  (umask 077; printf '%s\n' "$PASSWORD" | vncpasswd -f > "$HOME/.vncpasswd")
+  auth=(-SecurityTypes VncAuth -PasswordFile "$HOME/.vncpasswd")
+fi
+unset PASSWORD
+
+# -localhost: the VNC port is only reachable through the web server.
+Xvnc :1 -localhost -rfbport 5901 -geometry "${RESOLUTION:-1280x800}" -depth 24 \
+  -AlwaysShared -desktop "${TITLE:-FoxPro}" "${auth[@]}" 2>"$HOME/xvnc.log" &
+for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+xdpyinfo >/dev/null 2>&1 || { cat "$HOME/xvnc.log" >&2; exit 1; }
+
+# Drive letters: F: is the app folder, /drives/<letter> adds more.
+ln -sfn /app "$WINEPREFIX/dosdevices/f:"
+for dir in /drives/[a-zA-Z]; do
+  [ -d "$dir" ] || continue
+  letter=$(basename "$dir" | tr '[:upper:]' '[:lower:]')
+  case "$letter" in
+    c|f|z) echo "WARNING: $dir ignored for Windows apps ($letter: is reserved)" >&2 ;;
+    *) ln -sfn "$dir" "$WINEPREFIX/dosdevices/$letter:" ;;
+  esac
+done
+
+openbox &
+websockify --web /usr/share/novnc 8080 127.0.0.1:5901 >"$HOME/websockify.log" 2>&1 &
+foxpro-launcher &
+
+# "docker stop": ask Windows apps to close, so FoxPro can flush its tables.
+# Apps without an ON SHUTDOWN handler refuse ("Cannot quit Visual FoxPro"),
+# exactly as they do when Windows shuts down; those are killed.
+# shellcheck disable=SC2329  # invoked by the trap
+shutdown() {
+  echo "Stopping: asking running programs to close." >&2
+  timeout 8 wineboot --end-session >/dev/null 2>&1 \
+    || echo "WARNING: a program did not close by itself; unsaved data may be lost." >&2
+  exit 0
+}
+trap shutdown TERM INT
+
+# If any of these dies, stop the container so its restart policy can act.
+wait -n
+echo "A core process exited; stopping." >&2
+exit 1

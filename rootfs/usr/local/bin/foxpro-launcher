@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Finds FoxPro programs in /app, lets the user pick one, and runs it with
+Wine (Windows) or DOSBox-X (DOS), depending on the file's actual format."""
+
+import os
+import shlex
+import struct
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox
+
+ROOT = Path("/app")
+DRIVES = Path("/drives")
+VFP_DIR = Path(os.environ["WINEPREFIX"], "drive_c/Program Files/Common Files/Microsoft Shared/VFP")
+EXTENSIONS = {".exe", ".app", ".fxp", ".com", ".bat"}
+# FoxPro support programs that are never the application itself.
+IGNORED = {"foxr.exe", "vfp7run.exe", "vfp8run.exe", "vfp9run.exe", "foxhhelp7.exe",
+           "foxhhelp8.exe", "foxhhelp9.exe", "cwsdpmi.exe", "dos4gw.exe"}
+
+
+def detect(path):
+    """Return 'windows', 'dos' or 'foxpro' (compiled code without a loader)."""
+    with open(path, "rb") as f:
+        header = f.read(64)
+        if header[:2] in (b"MZ", b"ZM"):
+            if len(header) == 64:
+                f.seek(struct.unpack_from("<I", header, 0x3C)[0])
+                signature = f.read(4)
+                if signature == b"PE\0\0" or signature[:2] == b"NE":
+                    return "windows"
+            return "dos"
+    # .app/.fxp files can also be real executables, hence checked last.
+    return "foxpro" if path.suffix.lower() in (".app", ".fxp") else "dos"
+
+
+def find_programs():
+    found = []
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        programs = [name for name in sorted(files, key=str.lower)
+                    if Path(name).suffix.lower() in EXTENSIONS and name.lower() not in IGNORED]
+        # Next to an .exe, .app/.fxp files are its modules, not separate programs.
+        if any(name.lower().endswith(".exe") for name in programs):
+            programs = [n for n in programs if Path(n).suffix.lower() not in (".app", ".fxp")]
+        found += [Path(folder, name) for name in programs]
+    return found
+
+
+def resolve(name):
+    """Look up APP relative to /app, ignoring case like Windows does."""
+    path = ROOT
+    for part in name.replace("\\", "/").strip("/").split("/"):
+        exact = path / part
+        if not exact.exists() and path.is_dir():
+            exact = next((p for p in path.iterdir() if p.name.lower() == part.lower()), exact)
+        path = exact
+    return path if path.is_file() else None
+
+
+def find_loader(folder):
+    """A VFPxRUN.EXE next to the app wins over the bundled VFP 7 one."""
+    for version in "987":
+        for p in folder.iterdir():
+            if p.name.lower() == f"vfp{version}run.exe":
+                return p
+    return VFP_DIR / "vfp7run.exe"
+
+
+def dos_command(path, args):
+    # Long names work because dosbox-x.conf enables lfn.
+    folder = "\\".join(path.parent.relative_to(ROOT).parts)
+    cmd = ["dosbox-x", "-fastlaunch", "-nopromptfolder", "-nomenu",
+           "-conf", "/etc/foxpro/dosbox-x.conf"]
+    custom = path.parent / "dosbox.conf"
+    if custom.is_file():
+        cmd += ["-conf", str(custom)]
+    lines = ['mount f "/app"']
+    if DRIVES.is_dir():
+        for d in sorted(DRIVES.iterdir()):
+            if d.is_dir() and len(d.name) == 1 and d.name.lower() not in "fz":
+                lines.append(f'mount {d.name} "{d}"')
+    lines += ["f:", f'cd "\\{folder}"']
+    call = "call " if path.suffix.lower() == ".bat" else ""
+    lines += [f'{call}"{path.name}" {" ".join(args)}'.rstrip(), "exit"]
+    for line in lines:
+        cmd += ["-c", line]
+    return cmd
+
+
+def command(path, args):
+    kind = detect(path)
+    if kind == "dos":
+        return dos_command(path, args)
+    if kind == "foxpro":
+        return ["wine", str(find_loader(path.parent)), path.name, *args]
+    return ["wine", str(path), *args]
+
+
+def register_ocx():
+    """Register ActiveX controls that were shipped alongside the app."""
+    for ocx in (p for p in ROOT.rglob("*") if p.suffix.lower() == ".ocx"):
+        result = subprocess.run(["wine", "regsvr32", "/s", ocx.name], cwd=ocx.parent)
+        print(f"Register {ocx}: {'ok' if result.returncode == 0 else 'FAILED'}", flush=True)
+
+
+def remove_empty_foxuser(folder):
+    """A killed VFP app leaves 0-byte FOXUSER files (its window settings), which
+    make the next start stop with "The resource file is not valid"."""
+    for p in folder.iterdir():
+        if p.name.lower() in ("foxuser.dbf", "foxuser.fpt") and p.stat().st_size == 0:
+            p.unlink()
+
+
+class Launcher(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("FoxPro")
+        self.geometry("560x380")
+        self.args = shlex.split(os.environ.get("APP_ARGS", ""))
+        self.programs = []
+        self.running = False
+
+        self.status = tk.Label(self, anchor="w", justify="left", wraplength=530)
+        self.status.pack(fill="x", padx=12, pady=(12, 6))
+        buttons = tk.Frame(self)
+        buttons.pack(side="bottom", fill="x", padx=12, pady=12)
+        tk.Button(buttons, text="Start", command=self.start, width=12).pack(side="right")
+        tk.Button(buttons, text="Refresh", command=self.refresh, width=12).pack(side="left")
+        self.list = tk.Listbox(self, activestyle="none")
+        self.list.pack(fill="both", expand=True, padx=12)
+        self.list.bind("<Double-Button-1>", lambda _: self.start())
+        self.list.bind("<Return>", lambda _: self.start())
+        # Closing the launcher would end the session, so ignore it.
+        self.protocol("WM_DELETE_WINDOW", lambda: None)
+
+        self.status["text"] = "Preparing..."
+        threading.Thread(target=self.prepare, daemon=True).start()
+        self.after(200, self.wait_prepared)
+
+    def prepare(self):
+        self.ready = False
+        try:
+            register_ocx()
+        finally:
+            self.ready = True
+
+    def wait_prepared(self):
+        if not getattr(self, "ready", False):
+            self.after(200, self.wait_prepared)
+            return
+        self.refresh()
+        if len(self.programs) == 1:  # APP was set, or there is only one choice
+            self.start()
+
+    def refresh(self):
+        wanted = os.environ.get("APP", "")
+        if wanted:
+            path = resolve(wanted)
+            self.programs = [path] if path else []
+            missing = f"APP={wanted} was not found in the app folder."
+        else:
+            self.programs = find_programs()
+            missing = "No programs found. Put your FoxPro app into the app folder and press Refresh."
+        self.list.delete(0, "end")
+        for p in self.programs:
+            self.list.insert("end", str(p.relative_to(ROOT)))
+        if self.programs:
+            self.list.selection_set(0)
+            self.list.focus_set()
+        self.status["text"] = "Choose a program to start:" if self.programs else missing
+
+    def start(self):
+        selected = self.list.curselection()
+        if self.running or not selected:
+            return
+        path = self.programs[selected[0]]
+        try:
+            remove_empty_foxuser(path.parent)
+            cmd = command(path, self.args)
+            print("Starting:", shlex.join(cmd), flush=True)
+            process = subprocess.Popen(cmd, cwd=path.parent)
+        except OSError as e:
+            messagebox.showerror("FoxPro", f"Could not start {path.name}:\n{e}")
+            return
+        self.running = True
+        self.withdraw()
+        self.poll(process, path)
+
+    def poll(self, process, path):
+        code = process.poll()
+        if code is None:
+            self.after(300, self.poll, process, path)
+            return
+        print(f"{path.name} exited with code {code}", flush=True)
+        self.running = False
+        self.refresh()
+        self.status["text"] = f"{path.name} has ended (exit code {code})."
+        self.deiconify()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--detect"]:
+        for arg in sys.argv[2:]:
+            print(detect(Path(arg)), arg)
+    else:
+        Launcher().mainloop()
