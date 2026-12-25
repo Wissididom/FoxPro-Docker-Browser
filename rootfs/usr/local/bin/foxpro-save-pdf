@@ -1,0 +1,23 @@
+#!/bin/bash
+# Usage: foxpro-save-pdf TITLE [FILE...]
+# Converts PostScript (the files joined together, or stdin) into /prints/<date>_<title>.pdf.
+set -euo pipefail
+
+title=$(basename "${1//\\//}")
+title=$(printf '%s' "$title" | tr -cs '[:alnum:]._-' '_' | cut -c1-60)
+title=${title##_}
+shift
+[ $# -gt 0 ] || set -- -
+tmp=$(mktemp /prints/.job-XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pdfwrite -o "$tmp" "$@"
+chmod 644 "$tmp"
+
+base="/prints/$(date +%Y-%m-%d_%H%M%S)_${title:-document}"
+target="$base.pdf"
+for ((n = 2; ; n++)); do
+  # ln never overwrites, so parallel jobs cannot replace each other.
+  ln "$tmp" "$target" 2>/dev/null && break
+  [ -e "$target" ] || { echo "Cannot write $target" >&2; exit 1; }
+  target="${base}_$n.pdf"
+done

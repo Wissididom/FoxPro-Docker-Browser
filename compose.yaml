@@ -8,6 +8,7 @@ services:
       - "127.0.0.1:${PORT:-8080}:8080"
     volumes:
       - ${APP_DIR:-./apps}:/app
+      - ${PRINT_DIR:-./prints}:/prints   # printed pages arrive here as PDF
       # Extra drive letters the app expects, e.g. H:
       # - /srv/foxdata:/drives/h
     environment:

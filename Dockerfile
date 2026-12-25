@@ -19,6 +19,7 @@ RUN dpkg --add-architecture i386 \
  && apt-get install -y --no-install-recommends \
       wine wine32:i386 dosbox-x \
       tigervnc-standalone-server tigervnc-tools novnc websockify openbox \
+      cups-daemon cups-client printer-driver-cups-pdf libcups2t64:i386 \
       python3-tk fonts-liberation fonts-wine locales \
       ca-certificates curl tini procps x11-utils \
  && rm -rf /var/lib/apt/lists/*
@@ -30,7 +31,7 @@ ENV WINEARCH=win32 \
     WINEDLLOVERRIDES=mscoree,mshtml= \
     LANG=C.UTF-8
 
-RUN useradd -m -u 1000 fox && install -d -o fox -g fox /wine /app /drives
+RUN useradd -m -u 1000 fox && install -d -o fox -g fox /wine /app /drives /prints
 
 COPY install-runtimes.sh /usr/local/lib/foxpro/
 RUN --mount=from=runtimes,target=/runtimes \
@@ -38,6 +39,16 @@ RUN --mount=from=runtimes,target=/runtimes \
       bash /usr/local/lib/foxpro/install-runtimes.sh /runtimes
 
 COPY rootfs/ /
+# Printer description for the PDF printer, and fonts for DOSBox-X's printer.
+RUN cp /usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd /etc/foxpro/cups/ppd/PDF.ppd \
+ && mkdir /etc/foxpro/printer-fonts && cd /etc/foxpro/printer-fonts \
+ && f=/usr/share/fonts/truetype/liberation \
+ && ln -s $f/LiberationMono-Regular.ttf courier.ttf \
+ && ln -s $f/LiberationMono-Regular.ttf ocra.ttf \
+ && ln -s $f/LiberationSerif-Regular.ttf roman.ttf \
+ && ln -s $f/LiberationSerif-Italic.ttf script.ttf \
+ && ln -s $f/LiberationSans-Regular.ttf sansserif.ttf \
+ && for x in *.ttf; do test -e "$x" || exit 1; done
 
 WORKDIR /app
 EXPOSE 8080

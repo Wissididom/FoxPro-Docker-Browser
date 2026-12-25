@@ -1,0 +1,28 @@
+#!/bin/bash
+# DOSBox-X calls this for every finished page (a PostScript file). Pages that
+# follow each other closely are one print job and are saved as one PDF.
+set -euo pipefail
+
+queue=/tmp/dosprint/queue
+# Seconds without a new page until a job counts as complete. The last page can
+# take twice the "timeout" in dosbox-x.conf to arrive.
+idle=12
+
+mkdir -p "$queue"
+mv "$1" "$queue/$(date +%s%N).ps"
+
+collect() {
+  exec 9>"$queue/.lock"
+  flock 9   # one collector at a time; the others then find an empty queue
+  while true; do
+    pages=("$queue"/*.ps)
+    [ -e "${pages[0]}" ] || exit 0
+    newest=$(stat -c %Y "$queue")
+    [ $(($(date +%s) - newest)) -gt "$idle" ] && break
+    sleep 1
+  done
+  /usr/local/bin/foxpro-save-pdf dos "${pages[@]}"
+  rm -f "${pages[@]}"
+}
+# In the background, because DOSBox-X waits for this script.
+collect </dev/null >>/tmp/dosprint/log 2>&1 &

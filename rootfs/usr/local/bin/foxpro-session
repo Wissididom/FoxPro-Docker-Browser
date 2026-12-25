@@ -32,6 +32,17 @@ for dir in /drives/[a-zA-Z]; do
   esac
 done
 
+# Printer "PDF" for Windows apps. Disowned: a printing problem must not stop
+# the container and with it a running FoxPro app.
+[ -w /prints ] || echo "WARNING: /prints is not writable for uid $(id -u); printing will fail." >&2
+rm -rf "$HOME/cups"
+mkdir -p "$HOME"/cups/{spool/tmp,cache,run} /tmp/dosprint
+cp -R /etc/foxpro/cups/. "$HOME/cups/"
+chmod 640 "$HOME"/cups/*.conf
+/usr/sbin/cupsd -f -c "$HOME/cups/cupsd.conf" -s "$HOME/cups/cups-files.conf" &
+disown
+export CUPS_SERVER="$HOME/cups/run/cups.sock"
+
 openbox &
 websockify --web /usr/share/novnc 8080 127.0.0.1:5901 >"$HOME/websockify.log" 2>&1 &
 foxpro-launcher &

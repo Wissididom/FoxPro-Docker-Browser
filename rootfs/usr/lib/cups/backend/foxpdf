@@ -1,0 +1,6 @@
+#!/bin/bash
+# CUPS backend: saves every print job as a PDF in /prints.
+# CUPS calls it with: job-id user title copies options [file]
+set -euo pipefail
+[ $# -gt 0 ] || { echo 'direct foxpdf "Unknown" "Save as PDF"'; exit 0; }
+cat "${6:--}" | /usr/local/bin/foxpro-save-pdf "$3"

@@ -33,10 +33,11 @@ Put these into a `.env` file next to `compose.yaml`:
 | `APP_DIR` | `./apps` | Folder with your app(s) |
 | `APP` | – | Program to start, relative to that folder, e.g. `erp/main.exe` |
 | `APP_ARGS` | – | Command-line arguments for the program |
+| `PRINT_DIR` | `./prints` | Folder where printed pages arrive as PDF |
 | `PASSWORD` | – | Password for the browser; VNC only uses the first 8 characters |
 | `PORT` | `8080` | Port on this computer |
 | `FOX_LANG` | `C.UTF-8` | Language, date format and code page, e.g. `de_DE.UTF-8` |
-| `PUID`, `PGID` | `1000` | Owner of the app folder (`id -u`, `id -g`) |
+| `PUID`, `PGID` | `1000` | Owner of the app and print folders (`id -u`, `id -g`) |
 | `RESOLUTION` | `1280x800` | Initial screen size; it then follows the browser window |
 
 **Paths:** the app folder is drive `F:`. If the app expects data on another drive,
@@ -50,6 +51,11 @@ the app writes to `C:` is lost when the container is recreated.
 [the defaults](rootfs/etc/foxpro/dosbox-x.conf). If the app needs preparation, write
 a `.bat` file and set `APP` to it.
 
+**Printing:** everything the app prints is saved as a PDF in `prints/` on the Docker host,
+not in the browser of whoever is viewing. Windows apps see a default printer named "PDF"
+(A4 unless the app chooses otherwise). DOS apps print to `LPT1`, an Epson-compatible
+printer; their PDF appears about 15 seconds after the last page.
+
 **`.APP` / `.FXP` files** without an EXE are started with the bundled VFP 7 loader.
 For files compiled with VFP 8 or 9, put `VFP8RUN.EXE` / `VFP9RUN.EXE` from your FoxPro
 installation next to them.
@@ -59,10 +65,29 @@ installation next to them.
 - **One container is one screen.** Everyone who opens the page sees and controls the same session.
 - **Don't let several containers use the same data folder.** Wine does not enforce
   exclusive file access between containers, so tables could be damaged.
-- There is no sound and no printer. Apps that need a printer for reports may complain.
+- There is no sound, and printing only goes to PDF files, not to a real printer.
 - Apps that need MS Office, SQL Server drivers, dongles or similar need those added.
 - Bold labels can be cut off slightly, because the free Arial substitute is a bit wider.
 - Not every app works in Wine. `docker compose logs` shows what was started.
+
+## Tested with
+
+The project was built without a FoxPro installation or a customer app at hand, so coverage
+varies:
+
+| Version | Tested with | Result |
+|---|---|---|
+| Visual FoxPro 9 | Several public programs | Forms, typing, reading and writing files work |
+| Visual FoxPro 7 | Own test program (`tests/vfp`) | Tables, reports and printing work; checked by CI |
+| FoxPro 2.x for DOS | Two public apps | Both start and show their screens; their data was incomplete |
+| Visual FoxPro 6 | One public app, EXE only | Starts, then stops at a missing file or path |
+| Visual FoxPro 5 and 8 | – | Runtime is installed, but no app was available |
+| FoxPro 2.x for Windows | – | Only a 16-bit Windows program that isn't FoxPro |
+
+Printing was tested with VFP 7 and with plain DOS output to `LPT1`, not with other versions.
+
+If you try your own app, please open an issue and say which FoxPro version it uses and
+whether it worked. `tests/smoke.sh` runs the automatic checks against a built image.
 
 ## Security
 

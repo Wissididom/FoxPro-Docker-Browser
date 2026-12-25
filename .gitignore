@@ -1,3 +1,5 @@
 /apps/*
 !/apps/.gitkeep
+/prints/*
+!/prints/.gitkeep
 .env
